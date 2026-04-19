@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>貓戰修改器 - 全自動免外掛版</title>
+    <script src="https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js"></script>
+    <style>
+        :root { --main: #2563eb; --bg: #f8fafc; }
+        body { font-family: sans-serif; background: var(--bg); display: flex; justify-content: center; padding: 20px; }
+        .card { background: white; padding: 2.5rem; border-radius: 24px; box-shadow: 0 15px 35px rgba(0,0,0,0.1); width: 100%; max-width: 450px; }
+        input { width: 100%; padding: 12px; margin: 10px 0; border: 1px solid #cbd5e1; border-radius: 10px; box-sizing: border-box; }
+        button { width: 100%; padding: 14px; background: var(--main); color: white; border: none; border-radius: 10px; cursor: pointer; font-weight: bold; transition: 0.3s; }
+        button:disabled { background: #94a3b8; cursor: not-allowed; }
+        #status { margin-top: 1.5rem; text-align: center; font-size: 14px; color: #64748b; line-height: 1.5; }
+        .success-text { color: #059669; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2 style="text-align:center; color:var(--main); margin-top:0;">貓戰雲端修改器</h2>
+    
+    <div id="step1">
+        <input type="text" id="inq" placeholder="詢問碼 (Inquiry Code)">
+        <input type="text" id="tra" placeholder="引繼碼 (Transfer Code)">
+        <button id="mainBtn" onclick="fetchData()" disabled>環境初始化中...</button>
+    </div>
+
+    <div id="step2" style="display:none;">
+        <label style="font-size:14px; color:#475569;">修改罐頭數量：</label>
+        <input type="number" id="cf" value="999">
+        <button onclick="uploadData()" style="background:#059669;">儲存並同步到雲端</button>
+    </div>
+
+    <div id="status">正在從雲端載入核心組件...</div>
+</div>
+
+<script>
+    let py;
+    // 使用公共 CORS 代理轉運站
+    const PROXY = "https://corsproxy.io/?"; 
+
+    async function init() {
+        const status = document.getElementById('status');
+        try {
+            py = await loadPyodide();
+            await py.loadPackage(["micropip", "pycryptodome", "requests"]);
+            
+            await py.runPythonAsync(`
+                import micropip
+                await micropip.install("bcsfe")
+                
+                # 重新定義連線函數，強制走代理伺服器
+                import requests
+                orig_get = requests.get
+                orig_post = requests.post
+                
+                def proxied_get(url, *args, **kwargs):
+                    return orig_get(f"${PROXY}{url}", *args, **kwargs)
+                def proxied_post(url, *args, **kwargs):
+                    return orig_post(f"${PROXY}{url}", *args, **kwargs)
+                
+                requests.get = proxied_get
+                requests.post = proxied_post
+                print("Proxy Patched")
+            `);
+
+            document.getElementById('mainBtn').disabled = false;
+            document.getElementById('mainBtn').innerText = "提取雲端存檔";
+            status.innerText = "✅ 核心準備就緒 (免外掛模式)";
+        } catch (e) {
+            status.innerText = "❌ 載入失敗：" + e.message;
+        }
+    }
+
+    async function fetchData() {
+        const status = document.getElementById('status');
+        status.innerText = "⏳ 正在透過代理請求存檔...";
+        try {
+            await py.runPythonAsync(`
+                from bcsfe.core.server.server_handler import ServerHandler
+                handler = ServerHandler("${document.getElementById('inq').value}", "${document.getElementById('tra').value}")
+                save = handler.download_save()
+                if save:
+                    with open("save.dat", "wb") as f: f.write(save.to_data().get_bytes())
+                else: raise Exception("代碼錯誤")
+            `);
+            document.getElementById('step1').style.display = "none";
+            document.getElementById('step2').style.display = "block";
+            status.innerText = "✅ 存檔提取成功";
+        } catch (e) {
+            status.innerText = "❌ 提取失敗：請檢查代碼是否正確";
+        }
+    }
+
+    async function uploadData() {
+        const status = document.getElementById('status');
+        status.innerText = "⚙️ 正在同步中...";
+        try {
+            const newCode = await py.runPythonAsync(`
+                from bcsfe.core.io.save import SaveData
+                from bcsfe.core.server.server_handler import ServerHandler
+                with open("save.dat", "rb") as f: save = SaveData(f.read())
+                save.catfood = ${document.getElementById('cf').value}
+                handler = ServerHandler("${document.getElementById('inq').value}")
+                res = handler.upload_save(save)
+                str(res)
+            `);
+            status.innerHTML = `<span class="success-text">🎉 修改成功！</span><br>請在遊戲輸入新引繼碼：<br><b style="font-size:24px;color:#dc2626;letter-spacing:1px;">\${newCode}</b>`;
+        } catch (e) {
+            status.innerText = "❌ 同步失敗";
+        }
+    }
+
+    init();
+</script>
+</body>
+</html>
